@@ -1,0 +1,57 @@
+库克远房老表 —— IMSI 版（可读出本机 IMSI）
+================================================
+
+本次只解决一件事：让「步骤一：读取本机信息」真的读出 IMSI，
+并按 AirIPCC 同样的机制自动回填到卡一/卡二的 IMSI 输入框。
+
+【实现原理】
+1. 通过已配对的隧道连上 lockdownd（RSD 或 62078 都覆盖）。
+2. 用 get_value(None, None) 请求整机信息字典——这是关键。
+   单独问 "InternationalMobileSubscriberIdentity" 经常返回 MissingValue；
+   整机字典里才有 IMSI、CarrierBundleInfoArray、MNC、IMEI 等字段。
+   libideviceactivation 和 AirIPCC 1.31 都是这么做的。
+3. Rust 层导出 al_read_device_info，Swift 用 dlsym 弱绑定读取 JSON。
+4. 界面把 IMSI/IMSI2 自动填进 imsi1 / imsi2 / usIMSI1 / usIMSI2，
+   同时显示 IMEI、ICCID、MCC/MNC、机型、系统版本等。
+
+【你要上传的两个文件】
+把本包 upload/IMSI版/ 下的两个文件放进你 GitHub 仓库对应位置：
+  .github/workflows/build.yml   →  仓库的 .github/workflows/ 目录
+  patch.tar.gz                  →  仓库根目录
+
+建议先把仓库里旧的 build.yml 删掉，只留这一个，避免触发旧 workflow
+（旧急救版用的是原版 XCFramework，读不到 IMSI）。
+
+上传后到 Actions 手动触发 "Build 库克远房老表 IMSI版"。
+
+【和之前版本的区别】
+- 之前：readDeviceInfoViaLockdown() 直接 return nil，界面提示手填 IMSI。
+- 现在：真的读 lockdownd 整机字典，读出 IMSI 并自动回填。
+- IMSI 版强制重编 Rust XCFramework；若 Rust 编译失败，workflow 直接失败，
+  不会静默退回读不到 IMSI 的原版框架，也不会产出一个“假 IMSI 版” IPA。
+- 已补上底座头文件复制步骤（rust-core/include/airlift.h），
+  这是之前自包含版重编失败、新符号没进头文件的原因。
+
+【使用前提】
+1. 先在「配对」页完成配对（或导入有效配对文件）。
+2. iPhone 连接 LocalDevVPN，且开发者模式已开启、已信任本 App。
+3. 手机里要插着 SIM 卡；没有 SIM / 未识别卡时 lockdownd 可能不返回 IMSI，
+   界面会显示警告，不会编造号码。
+
+【仍然保持的功能】
+- 三 Tab：配对 / 锁定IPCC / 关于，步骤式布局不变。
+- 内置美版 5G 配置、国内 plist、激活码授权、图标、微信 xiaowangshumawang
+  全部保留，未改动。
+
+【开启18PM 5G 的位置（本次已补回界面入口）】
+在「锁定IPCC」页，步骤四就是：
+  步骤四：开启 18PM 5G（美版卡贴机）
+  → 选运营商：全部 24 套内置配置都在下拉里（不是只留主流几家）
+  → 每套配置的完整 IMSI 前缀表都在界面上显示，可长按复制
+  → IMSI 由步骤一自动回填，并用完整前缀表自动选中对应运营商
+  → 点「开启 18PM 5G（写入美版配置）」
+  → 再点「重启设备生效」
+说明：底层 flashUS5GConfig() 和 24 套配置一直都在，只是之前仿 AirIPCC
+重构三 Tab 时漏掉了这个按钮，导致界面上点不到；现已补回，不需要自己找 .ipcc。
+官方配置里 sims 为空的（如部分 Verizon）表示不限 SIM 前缀、适用所有卡，
+不是漏放；界面会如实标注「适用所有 SIM」。
